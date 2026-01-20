@@ -27,7 +27,7 @@ paths:
     get:
       tags:
         - Search
-      description: Search for products related to a given searchTerm. The API searchs the fields name, category, style, and description
+      description: Search for products related to a given searchTerm. The API searchs the fields name, category, style, and description. Includes fuzzy search with spell correction for handling typos.
       parameters:
         - name: searchTerm
           in: query
@@ -51,11 +51,13 @@ paths:
             example: 20
       responses:
         '200':
-          description: Successful
+          description: Successful. Returns either an array of results (legacy format) or an object with spell correction info (new format).
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Result'
+                oneOf:
+                  - $ref: '#/components/schemas/ResultArray'
+                  - $ref: '#/components/schemas/ResultWithSpellCorrection'
         '400':
           description: Bad request
         '404':
@@ -99,6 +101,36 @@ paths:
           description: Underlying search index does not exist, most likely because the search workshop has not been completed yet
 components:
   schemas:
+    ResultArray:
+      type: array
+      description: Legacy format - array of search results
+      items:
+        type: object
+        properties:
+          itemId:
+            type: string
+            example: '8bffb5fb-624f-48a8-a99f-b8e9c64bbe29'
+    ResultWithSpellCorrection:
+      type: object
+      description: New format with spell correction support
+      properties:
+        found:
+          type: array
+          description: Array of found product items
+          items:
+            type: object
+            properties:
+              itemId:
+                type: string
+                example: '8bffb5fb-624f-48a8-a99f-b8e9c64bbe29'
+        correctedTerm:
+          type: string
+          description: Corrected search term if spell correction was applied
+          example: 'wireless headphones'
+        originalTerm:
+          type: string
+          description: Original search term provided by user
+          example: 'wireles headphones'
     Result:
       type: array
       items:

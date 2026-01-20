@@ -20,6 +20,10 @@
 
       <li class="pr-2 pl-2 small text-secondary" v-if="searchError"><em>{{ searchError }}</em></li>
 
+      <li class="pr-2 pl-2 small" v-if="correctedTerm && !isSearching">
+        <em>Did you mean: <strong class="text-primary spell-suggestion">{{ correctedTerm }}</strong>?</em>
+      </li>
+
       <li class="text-center text-secondary" v-if="results && results.length === 0">No Results</li>
 
       <li class="text-center text-secondary" v-if="isReranked">
@@ -69,7 +73,9 @@ export default {
       isSearching: false,
       isReranked: false,
       feature: EXPERIMENT_FEATURE,
-      searchError: null
+      searchError: null,
+      correctedTerm: null,
+      originalTerm: null
     };
   },
   computed: {
@@ -91,8 +97,19 @@ export default {
       var comp = this;
       const size = this.personalizeRecommendationsForVisitor ? EXTENDED_SEARCH_PAGE_SIZE * Math.max(1, 4 - Math.min(val.length, 3)) : DISPLAY_SEARCH_PAGE_SIZE;
       await SearchRepository.searchProducts(val, size)
-        .then(response => this.rerank(response))
-        .then(response => this.lookupProducts(response))
+        .then(response => {
+          // Handle spell correction info from backend
+          if (response.correctedTerm) {
+            comp.correctedTerm = response.correctedTerm;
+            comp.originalTerm = response.originalTerm;
+          } else {
+            comp.correctedTerm = null;
+            comp.originalTerm = null;
+          }
+          return response.found;
+        })
+        .then(items => this.rerank(items))
+        .then(items => this.lookupProducts(items))
         .then(response => AnalyticsHandler.productSearched(this.user, val, response.length))
         .catch((error) => {
           if (error.response) {
@@ -146,7 +163,9 @@ export default {
       if (val.length > 0) {
         this.isSearching = true;
         this.results = null;
-        this.searchError = null
+        this.searchError = null;
+        this.correctedTerm = null;
+        this.originalTerm = null;
         try {
           await this.search(val);
         } catch(error) {
@@ -158,6 +177,8 @@ export default {
         this.isSearching = false;
         this.isReranked = false;
         this.results = [];
+        this.correctedTerm = null;
+        this.originalTerm = null;
       }
     },
   },
@@ -197,6 +218,15 @@ export default {
 .input:focus {
   outline: none;
   border-color: var(--blue-600);
+}
+
+.spell-suggestion {
+  cursor: pointer;
+  color: var(--blue-600);
+}
+
+.spell-suggestion:hover {
+  text-decoration: underline;
 }
 
 @media (min-width: 992px) {

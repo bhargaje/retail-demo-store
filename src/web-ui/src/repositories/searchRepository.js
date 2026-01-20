@@ -22,6 +22,21 @@ export default {
                 }
         });
         const { body } = await restOperation.response;
-        return body.json();
+        const data = await body.json();
+        
+        // Handle both old format (array) and new format (object with found/correctedTerm)
+        if (Array.isArray(data)) {
+            return {
+                found: data,
+                correctedTerm: null,
+                originalTerm: null
+            };
+        }
+        
+        return {
+            found: data.found || [],
+            correctedTerm: data.correctedTerm || null,
+            originalTerm: data.originalTerm || null
+        };
     },
 }

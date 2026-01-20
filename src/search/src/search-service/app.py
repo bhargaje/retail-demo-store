@@ -10,10 +10,13 @@ from flask import request
 from flask_cors import CORS
 from opensearchpy import OpenSearch, NotFoundError, RequestsHttpConnection, AWSV4SignerAuth
 import boto3
+import Levenshtein
 
 import json
 import os
 import pprint
+import re
+from collections import defaultdict
 
 patch_all()
 
@@ -95,6 +98,80 @@ def get_offset_and_size(request):
 
     return offset, size
 
+# Spell correction dictionary - will be populated from search index
+spell_correction_dict = {}
+
+def build_spell_correction_dict():
+    """Build a dictionary of words from the product index for spell correction."""
+    global spell_correction_dict
+    
+    try:
+        # Fetch all products to build dictionary
+        results = search_client.search(index=INDEX_PRODUCTS, body={
+            "size": 1000,  # Adjust based on product catalog size
+            "query": {
+                "match_all": {}
+            },
+            "_source": ["name", "category", "style", "description"]
+        })
+        
+        word_freq = defaultdict(int)
+        
+        for hit in results['hits']['hits']:
+            source = hit['_source']
+            # Extract words from name, category, style, and description
+            for field in ['name', 'category', 'style', 'description']:
+                if field in source and source[field]:
+                    # Tokenize and normalize words
+                    words = re.findall(r'\b\w+\b', source[field].lower())
+                    for word in words:
+                        if len(word) > 2:  # Only consider words longer than 2 characters
+                            word_freq[word] += 1
+        
+        spell_correction_dict = dict(word_freq)
+        app.logger.info(f'Built spell correction dictionary with {len(spell_correction_dict)} words')
+    except Exception as e:
+        app.logger.warning(f'Could not build spell correction dictionary: {e}')
+        spell_correction_dict = {}
+
+def get_spelling_suggestion(word, max_distance=2):
+    """Get spelling suggestion for a word using Levenshtein distance."""
+    if not spell_correction_dict or word in spell_correction_dict:
+        return None
+    
+    best_match = None
+    best_distance = max_distance + 1
+    
+    # Find the closest match
+    for dict_word in spell_correction_dict:
+        distance = Levenshtein.distance(word, dict_word)
+        if distance < best_distance and distance <= max_distance:
+            best_distance = distance
+            best_match = dict_word
+    
+    return best_match if best_match else None
+
+def correct_search_term(search_term):
+    """Attempt to correct spelling in a search term."""
+    words = search_term.split()
+    corrected_words = []
+    has_correction = False
+    
+    for word in words:
+        # Clean word (remove punctuation for matching)
+        clean_word = re.sub(r'[^\w]', '', word.lower())
+        suggestion = get_spelling_suggestion(clean_word)
+        
+        if suggestion and suggestion != clean_word:
+            corrected_words.append(suggestion)
+            has_correction = True
+        else:
+            corrected_words.append(word.lower())
+    
+    if has_correction:
+        return ' '.join(corrected_words)
+    return None
+
 # -- Handlers
 
 @app.errorhandler(BadRequest)
@@ -112,6 +189,8 @@ def search_products():
     search_term = request.args.get('searchTerm')
     if not search_term:
         raise BadRequest('searchTerm is required')
+    
+    original_search_term = search_term
     search_term = search_term.lower()
 
     offset, size = get_offset_and_size(request)
@@ -121,12 +200,11 @@ def search_products():
     )
 
     try:
-        # Query OpenSearch using a disjunction max query across multiple fields using the "match_bool_prefix".
-        # The "match_bool_prefix" query will tokenize the search expression where the last token is turned into
-        # a prefix query. This is good match for an "auto-complete" search UX.
-        # To improve the diversity of hits across categories (particularly important when the search expression is
-        # short/vague), the search is collapsed on the category keyword field. This ensures that the top hits are pulled
-        # from all categories which are then aggregated into a unified response.
+        # Initialize spell correction dictionary if not already done
+        if not spell_correction_dict:
+            build_spell_correction_dict()
+        
+        # First, try the original search term
         results = search_client.search(index = INDEX_PRODUCTS, body={
             "from": offset,
             "size": size,
@@ -160,8 +238,59 @@ def search_products():
 
         app.logger.debug(json.dumps(results))
 
-        # Because we're collapsing results across categories, the total hits will likely be > size.
         total_hits = results["hits"]["total"]["value"]
+        corrected_term = None
+        
+        # If no results or very few results, try spell correction
+        if total_hits == 0 or total_hits < 3:
+            corrected_term = correct_search_term(search_term)
+            
+            if corrected_term and corrected_term != search_term:
+                app.logger.info(f'Attempting spell correction: "{search_term}" -> "{corrected_term}"')
+                
+                # Try search with corrected term
+                corrected_results = search_client.search(index = INDEX_PRODUCTS, body={
+                    "from": offset,
+                    "size": size,
+                    "query": {
+                        "dis_max" : {
+                            "queries" : [
+                                { "match_bool_prefix" : { "name" : { "query": corrected_term, "boost": 1.2 }}},
+                                { "match_bool_prefix" : { "category" : corrected_term }},
+                                { "match_bool_prefix" : { "style" : corrected_term }},
+                                { "match_bool_prefix" : { "description" : { "query": corrected_term, "boost": 0.6 }}}
+                            ],
+                            "tie_breaker" : 0.7
+                        }
+                    },
+                    "fields":[
+                        "_id"
+                    ],
+                    "_source": False,
+                    "collapse": {
+                        "field": "category.keyword",
+                        "inner_hits": {
+                            "name": "category_hits",
+                            "size": collapse_size,
+                            "fields":[
+                                "_id"
+                            ],
+                            "_source": False
+                        }
+                    }
+                })
+                
+                corrected_total = corrected_results["hits"]["total"]["value"]
+                
+                # If corrected search has better results, use it
+                if corrected_total > total_hits:
+                    results = corrected_results
+                    total_hits = corrected_total
+                else:
+                    # If corrected search doesn't improve results, don't suggest correction
+                    corrected_term = None
+
+        # Because we're collapsing results across categories, the total hits will likely be > size.
         app.logger.debug('Total hits across categories: %d', total_hits)
 
         cats_with_hits = len(results["hits"]["hits"])
@@ -208,7 +337,17 @@ def search_products():
                 if added == hits_for_cats[idx][1]:
                     break
 
-        return json.dumps(found_items)
+        # Build response with spell correction info
+        response = {
+            'found': found_items
+        }
+        
+        # Add spell correction suggestion if applicable
+        if corrected_term and corrected_term != search_term:
+            response['correctedTerm'] = corrected_term
+            response['originalTerm'] = original_search_term
+        
+        return json.dumps(response)
 
     except NotFoundError as e:
         if e.error == INDEX_DOES_NOT_EXIST:
