@@ -27,7 +27,9 @@ paths:
     get:
       tags:
         - Search
-      description: Search for products related to a given searchTerm. The API searchs the fields name, category, style, and description
+      description: |-
+        Search for products related to a given searchTerm. The API searches the fields name, category, style, and description.
+        Supports fuzzy matching for typo tolerance and returns spelling suggestions when results are limited.
       parameters:
         - name: searchTerm
           in: query
@@ -35,6 +37,7 @@ paths:
           schema:
             type: string
             example: 'brush'
+          description: The search term to query for products
         - name: offset
           in: query
           schema:
@@ -42,6 +45,7 @@ paths:
             minimum: 0
             default: 0
             example: 5
+          description: The number of results to skip (for pagination)
         - name: size
           in: query
           schema:
@@ -49,13 +53,48 @@ paths:
             minimum: 1
             default: 10
             example: 20
+          description: The number of results to return
+        - name: fuzziness
+          in: query
+          schema:
+            type: string
+            enum: ['0', '1', '2', 'AUTO']
+            default: 'AUTO'
+            example: 'AUTO'
+          description: |-
+            Fuzziness level for typo tolerance. 'AUTO' adjusts based on term length.
+            '0' = exact match only, '1' = 1 character edit distance, '2' = 2 character edit distance
+        - name: suggestionThreshold
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 5
+            example: 5
+          description: |-
+            Maximum number of results below which spelling suggestions will be provided.
+            Set to 0 to disable suggestions.
       responses:
         '200':
           description: Successful
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Result'
+                oneOf:
+                  - $ref: '#/components/schemas/Result'
+                  - $ref: '#/components/schemas/ResultWithSuggestions'
+              examples:
+                normalResults:
+                  summary: Normal results (backward compatible)
+                  value: [{"itemId": "8bffb5fb-624f-48a8-a99f-b8e9c64bbe29"}, {"itemId": "1234-5678-90ab-cdef"}]
+                withSuggestions:
+                  summary: Results with spelling suggestions
+                  value:
+                    found: 2
+                    total: 2
+                    searchTerm: "wireles"
+                    suggestions: ["wireless"]
+                    results: [{"itemId": "8bffb5fb-624f-48a8-a99f-b8e9c64bbe29"}, {"itemId": "1234-5678-90ab-cdef"}]
         '400':
           description: Bad request
         '404':
@@ -107,3 +146,33 @@ components:
           itemId:
             type: string
             example: '8bffb5fb-624f-48a8-a99f-b8e9c64bbe29'
+    ResultWithSuggestions:
+      type: object
+      properties:
+        found:
+          type: integer
+          description: Number of results returned in this response
+          example: 2
+        total:
+          type: integer
+          description: Total number of matching results across all categories
+          example: 2
+        searchTerm:
+          type: string
+          description: The original search term provided
+          example: 'wireles'
+        suggestions:
+          type: array
+          description: Spelling suggestions for the search term (e.g., "Did you mean?")
+          items:
+            type: string
+          example: ['wireless', 'wires']
+        results:
+          type: array
+          description: Array of matching product items
+          items:
+            type: object
+            properties:
+              itemId:
+                type: string
+                example: '8bffb5fb-624f-48a8-a99f-b8e9c64bbe29'

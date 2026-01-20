@@ -95,6 +95,91 @@ def get_offset_and_size(request):
 
     return offset, size
 
+def get_spelling_suggestions(search_term, threshold=5):
+    """
+    Get spelling suggestions using OpenSearch suggest API.
+    Returns suggestions if the original search term might have typos.
+    
+    Args:
+        search_term: The original search term
+        threshold: Minimum number of results to consider as "good enough"
+    
+    Returns:
+        List of spelling suggestions with corrected text
+    """
+    try:
+        suggest_result = search_client.search(index=INDEX_PRODUCTS, body={
+            "suggest": {
+                "text": search_term,
+                "name_suggestion": {
+                    "term": {
+                        "field": "name",
+                        "size": 3,
+                        "suggest_mode": "popular",
+                        "min_word_length": 3
+                    }
+                },
+                "category_suggestion": {
+                    "term": {
+                        "field": "category",
+                        "size": 3,
+                        "suggest_mode": "popular",
+                        "min_word_length": 3
+                    }
+                },
+                "description_suggestion": {
+                    "phrase": {
+                        "field": "description",
+                        "size": 2,
+                        "confidence": 1.0,
+                        "max_errors": 2,
+                        "gram_size": 2,
+                        "direct_generator": [{
+                            "field": "description",
+                            "suggest_mode": "popular",
+                            "min_word_length": 3
+                        }]
+                    }
+                }
+            }
+        })
+        
+        suggestions = []
+        seen_suggestions = set()
+        
+        # Collect term suggestions from name and category fields
+        for suggest_type in ['name_suggestion', 'category_suggestion']:
+            if suggest_type in suggest_result['suggest']:
+                for suggestion_group in suggest_result['suggest'][suggest_type]:
+                    for option in suggestion_group.get('options', []):
+                        suggested_text = option['text'].lower()
+                        if suggested_text not in seen_suggestions and suggested_text != search_term:
+                            suggestions.append({
+                                'suggestion': suggested_text,
+                                'score': option.get('score', 0)
+                            })
+                            seen_suggestions.add(suggested_text)
+        
+        # Collect phrase suggestions from description field
+        if 'description_suggestion' in suggest_result['suggest']:
+            for suggestion_group in suggest_result['suggest']['description_suggestion']:
+                for option in suggestion_group.get('options', []):
+                    suggested_text = option['text'].lower()
+                    if suggested_text not in seen_suggestions and suggested_text != search_term:
+                        suggestions.append({
+                            'suggestion': suggested_text,
+                            'score': option.get('score', 0)
+                        })
+                        seen_suggestions.add(suggested_text)
+        
+        # Sort by score and return top suggestions
+        suggestions.sort(key=lambda x: x['score'], reverse=True)
+        return [s['suggestion'] for s in suggestions[:3]]
+        
+    except Exception as e:
+        app.logger.warning('Error getting spelling suggestions: %s', str(e))
+        return []
+
 # -- Handlers
 
 @app.errorhandler(BadRequest)
@@ -115,30 +200,53 @@ def search_products():
     search_term = search_term.lower()
 
     offset, size = get_offset_and_size(request)
+    # Get fuzziness parameter (default to AUTO, can be 0, 1, 2, or AUTO)
+    fuzziness = request.args.get('fuzziness', default='AUTO', type=str)
+    # Threshold for triggering spelling suggestions (default to 5 results)
+    suggestion_threshold = request.args.get('suggestionThreshold', default=5, type=int)
+    
     collapse_size = int(max(size / 15, 15))
-    app.logger.info('Searching products for "%s" starting at %d and returning %d hits with collapse size of %d',
-        search_term, offset, size, collapse_size
+    app.logger.info('Searching products for "%s" with fuzziness "%s" starting at %d and returning %d hits with collapse size of %d',
+        search_term, fuzziness, offset, size, collapse_size
     )
 
     try:
-        # Query OpenSearch using a disjunction max query across multiple fields using the "match_bool_prefix".
-        # The "match_bool_prefix" query will tokenize the search expression where the last token is turned into
-        # a prefix query. This is good match for an "auto-complete" search UX.
-        # To improve the diversity of hits across categories (particularly important when the search expression is
-        # short/vague), the search is collapsed on the category keyword field. This ensures that the top hits are pulled
-        # from all categories which are then aggregated into a unified response.
+        # Query OpenSearch using a bool query that combines:
+        # 1. Exact/prefix matches (should clause with higher boost)
+        # 2. Fuzzy matches (should clause with lower boost for typo tolerance)
+        # This approach prioritizes exact matches while still finding results with typos.
         results = search_client.search(index = INDEX_PRODUCTS, body={
             "from": offset,
             "size": size,
             "query": {
-                "dis_max" : {
-                    "queries" : [
-                        { "match_bool_prefix" : { "name" : { "query": search_term, "boost": 1.2 }}},
-                        { "match_bool_prefix" : { "category" : search_term }},
-                        { "match_bool_prefix" : { "style" : search_term }},
-                        { "match_bool_prefix" : { "description" : { "query": search_term, "boost": 0.6 }}}
+                "bool": {
+                    "should": [
+                        # Exact prefix matches (higher boost for better UX)
+                        {
+                            "dis_max": {
+                                "queries": [
+                                    { "match_bool_prefix": { "name": { "query": search_term, "boost": 2.0 }}},
+                                    { "match_bool_prefix": { "category": { "query": search_term, "boost": 1.5 }}},
+                                    { "match_bool_prefix": { "style": { "query": search_term, "boost": 1.5 }}},
+                                    { "match_bool_prefix": { "description": { "query": search_term, "boost": 1.0 }}}
+                                ],
+                                "tie_breaker": 0.7
+                            }
+                        },
+                        # Fuzzy matches for typo tolerance (lower boost)
+                        {
+                            "dis_max": {
+                                "queries": [
+                                    { "match": { "name": { "query": search_term, "fuzziness": fuzziness, "boost": 1.0, "prefix_length": 1 }}},
+                                    { "match": { "category": { "query": search_term, "fuzziness": fuzziness, "boost": 0.8, "prefix_length": 1 }}},
+                                    { "match": { "style": { "query": search_term, "fuzziness": fuzziness, "boost": 0.8, "prefix_length": 1 }}},
+                                    { "match": { "description": { "query": search_term, "fuzziness": fuzziness, "boost": 0.5, "prefix_length": 1 }}}
+                                ],
+                                "tie_breaker": 0.5
+                            }
+                        }
                     ],
-                    "tie_breaker" : 0.7
+                    "minimum_should_match": 1
                 }
             },
             "fields":[
@@ -208,7 +316,27 @@ def search_products():
                 if added == hits_for_cats[idx][1]:
                     break
 
-        return json.dumps(found_items)
+        # Check if we should provide spelling suggestions (when results are few or none)
+        suggestions = []
+        if total_hits <= suggestion_threshold and offset == 0:
+            app.logger.info('Low results (%d), checking for spelling suggestions', total_hits)
+            suggestions = get_spelling_suggestions(search_term)
+            if suggestions:
+                app.logger.info('Found spelling suggestions: %s', suggestions)
+        
+        # Return enhanced response with suggestions when available
+        if suggestions:
+            response = {
+                'found': len(found_items),
+                'total': total_hits,
+                'searchTerm': search_term,
+                'suggestions': suggestions,
+                'results': found_items
+            }
+            return json.dumps(response)
+        else:
+            # Maintain backward compatibility - return just the array when no suggestions
+            return json.dumps(found_items)
 
     except NotFoundError as e:
         if e.error == INDEX_DOES_NOT_EXIST:
