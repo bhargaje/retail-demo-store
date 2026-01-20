@@ -11,6 +11,9 @@
       <div>
         <div class="position-relative">
           <div v-if="promotionName != null" class="small promoted-product-banner">Promoted</div>
+          <div v-if="outOfStock" class="out-of-stock-badge">
+            <span class="out-of-stock-text">OUT OF STOCK</span>
+          </div>
           <img :src="productImageURL" class="card-img-top" :alt="product.name" />
         </div>
 
@@ -94,6 +97,11 @@ export default {
     promotedProduct() {
       return this.promotionName
     },
+    outOfStock() {
+      if (!this.product) return false;
+
+      return this.product.current_stock === 0;
+    },
   },
 };
 </script>
@@ -126,6 +134,45 @@ export default {
   color: white;
   background-color: var(--blue-500);
   text-align: center;
+}
+
+.out-of-stock-badge {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background-color: rgba(255, 255, 255, 0.85);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 10;
+}
+
+.out-of-stock-text {
+  background-color: rgba(220, 53, 69, 0.95);
+  color: white;
+  padding: 0.75rem 1.5rem;
+  font-size: 1rem;
+  font-weight: bold;
+  text-align: center;
+  border-radius: 0.25rem;
+  letter-spacing: 0.05em;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+}
+
+@media (max-width: 768px) {
+  .out-of-stock-text {
+    font-size: 0.875rem;
+    padding: 0.5rem 1rem;
+  }
+}
+
+@media (max-width: 480px) {
+  .out-of-stock-text {
+    font-size: 0.75rem;
+    padding: 0.4rem 0.8rem;
+  }
 }
 
 .product-name {
