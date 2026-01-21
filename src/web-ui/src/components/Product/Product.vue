@@ -11,6 +11,7 @@
       <div>
         <div class="position-relative">
           <div v-if="promotionName != null" class="small promoted-product-banner">Promoted</div>
+          <div v-if="outOfStock" class="small out-of-stock-banner">Out of Stock</div>
           <img :src="productImageURL" class="card-img-top" :alt="product.name" />
         </div>
 
@@ -94,6 +95,10 @@ export default {
     promotedProduct() {
       return this.promotionName
     },
+    outOfStock() {
+      if (!this.product) return false;
+      return this.product.current_stock === 0;
+    },
   },
 };
 </script>
@@ -126,6 +131,20 @@ export default {
   color: white;
   background-color: var(--blue-500);
   text-align: center;
+}
+
+.out-of-stock-banner {
+  float: left;
+  position: absolute;
+  bottom: 0px;
+  left: 0px;
+  width: 100%;
+  color: white;
+  background-color: #dc3545;
+  text-align: center;
+  padding: 4px 0;
+  font-weight: 600;
+  z-index: 1;
 }
 
 .product-name {
