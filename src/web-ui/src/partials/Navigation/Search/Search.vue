@@ -20,7 +20,12 @@
 
       <li class="pr-2 pl-2 small text-secondary" v-if="searchError"><em>{{ searchError }}</em></li>
 
-      <li class="text-center text-secondary" v-if="results && results.length === 0">No Results</li>
+      <li v-if="didYouMeanSuggestion && !isSearching" class="did-you-mean-container pr-2 pl-2">
+        <span class="did-you-mean-text">Did you mean: </span>
+        <a href="#" @click.prevent="applySuggestion" class="did-you-mean-link">{{ didYouMeanSuggestion }}</a>
+      </li>
+
+      <li class="text-center text-secondary" v-if="results && results.length === 0 && !didYouMeanSuggestion">No Results</li>
 
       <li class="text-center text-secondary" v-if="isReranked">
         <small><i class="fa fa-user-check"></i> <em>Personalized Ranking</em></small>
@@ -69,7 +74,8 @@ export default {
       isSearching: false,
       isReranked: false,
       feature: EXPERIMENT_FEATURE,
-      searchError: null
+      searchError: null,
+      didYouMeanSuggestion: null
     };
   },
   computed: {
@@ -83,6 +89,12 @@ export default {
     onInputBlur() {
       this.inputFocused = false;
     },
+    applySuggestion() {
+      if (this.didYouMeanSuggestion) {
+        this.searchTerm = this.didYouMeanSuggestion;
+        this.didYouMeanSuggestion = null;
+      }
+    },
     async search(val) {
       // If personalized ranking is going to be called, bring back more items than we
       // intend to display so we have a larger set of products to rerank before
@@ -91,8 +103,21 @@ export default {
       var comp = this;
       const size = this.personalizeRecommendationsForVisitor ? EXTENDED_SEARCH_PAGE_SIZE * Math.max(1, 4 - Math.min(val.length, 3)) : DISPLAY_SEARCH_PAGE_SIZE;
       await SearchRepository.searchProducts(val, size)
-        .then(response => this.rerank(response))
-        .then(response => this.lookupProducts(response))
+        .then(response => {
+          // Extract suggestion if available
+          if (response.did_you_mean) {
+            // Handle both string and array formats
+            this.didYouMeanSuggestion = Array.isArray(response.did_you_mean) 
+              ? response.did_you_mean[0] 
+              : response.did_you_mean;
+          } else {
+            this.didYouMeanSuggestion = null;
+          }
+          // Return found_items for further processing
+          return response.found_items;
+        })
+        .then(items => this.rerank(items))
+        .then(items => this.lookupProducts(items))
         .then(response => AnalyticsHandler.productSearched(this.user, val, response.length))
         .catch((error) => {
           if (error.response) {
@@ -146,7 +171,8 @@ export default {
       if (val.length > 0) {
         this.isSearching = true;
         this.results = null;
-        this.searchError = null
+        this.searchError = null;
+        this.didYouMeanSuggestion = null;
         try {
           await this.search(val);
         } catch(error) {
@@ -158,6 +184,7 @@ export default {
         this.isSearching = false;
         this.isReranked = false;
         this.results = [];
+        this.didYouMeanSuggestion = null;
       }
     },
   },
@@ -197,6 +224,30 @@ export default {
 .input:focus {
   outline: none;
   border-color: var(--blue-600);
+}
+
+.did-you-mean-container {
+  padding: 8px 12px;
+  background-color: #f8f9fa;
+  border-bottom: 1px solid #e9ecef;
+  font-size: 14px;
+}
+
+.did-you-mean-text {
+  color: #6c757d;
+  font-style: italic;
+}
+
+.did-you-mean-link {
+  color: #007bff;
+  text-decoration: none;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.did-you-mean-link:hover {
+  color: #0056b3;
+  text-decoration: underline;
 }
 
 @media (min-width: 992px) {

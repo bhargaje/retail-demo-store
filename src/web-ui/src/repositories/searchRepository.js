@@ -22,6 +22,20 @@ export default {
                 }
         });
         const { body } = await restOperation.response;
-        return body.json();
+        const data = await body.json();
+        
+        // Handle both response formats: array (backward compatibility) or object with found_items
+        if (Array.isArray(data)) {
+            return {
+                found_items: data,
+                did_you_mean: null
+            };
+        }
+        
+        // New format with found_items and optional did_you_mean
+        return {
+            found_items: data.found_items || [],
+            did_you_mean: data.did_you_mean || null
+        };
     },
 }
