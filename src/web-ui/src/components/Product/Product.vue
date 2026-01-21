@@ -11,6 +11,7 @@
       <div>
         <div class="position-relative">
           <div v-if="promotionName != null" class="small promoted-product-banner">Promoted</div>
+          <div v-if="isOutOfStock" class="out-of-stock-label">Out of Stock</div>
           <img :src="productImageURL" class="card-img-top" :alt="product.name" />
         </div>
 
@@ -94,6 +95,9 @@ export default {
     promotedProduct() {
       return this.promotionName
     },
+    isOutOfStock() {
+      return this.product.current_stock === 0;
+    },
   },
 };
 </script>
@@ -137,5 +141,23 @@ export default {
 
 .scale-icon {
   color: var(--blue-600);
+}
+
+.out-of-stock-label {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background-color: var(--red-600);
+  color: white;
+  padding: 8px 16px;
+  font-weight: bold;
+  font-size: 1rem;
+  text-align: center;
+  z-index: 10;
+  border-radius: 4px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
 }
 </style>
