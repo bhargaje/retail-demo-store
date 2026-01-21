@@ -121,24 +121,107 @@ def search_products():
     )
 
     try:
-        # Query OpenSearch using a disjunction max query across multiple fields using the "match_bool_prefix".
-        # The "match_bool_prefix" query will tokenize the search expression where the last token is turned into
-        # a prefix query. This is good match for an "auto-complete" search UX.
-        # To improve the diversity of hits across categories (particularly important when the search expression is
-        # short/vague), the search is collapsed on the category keyword field. This ensures that the top hits are pulled
-        # from all categories which are then aggregated into a unified response.
+        # Query OpenSearch using a disjunction max query across multiple fields.
+        # Enhanced with fuzzy matching to handle typos and misspellings.
+        # The fuzzy query uses Damerau-Levenshtein distance to find matches within edit distance.
+        # Also includes spell correction suggestions via the term suggester API.
         results = search_client.search(index = INDEX_PRODUCTS, body={
             "from": offset,
             "size": size,
             "query": {
                 "dis_max" : {
                     "queries" : [
+                        # Fuzzy match on name field with higher boost
+                        { 
+                            "match" : { 
+                                "name" : { 
+                                    "query": search_term, 
+                                    "fuzziness": "AUTO",
+                                    "prefix_length": 1,
+                                    "max_expansions": 50,
+                                    "boost": 1.5
+                                }
+                            }
+                        },
+                        # Prefix match on name for autocomplete (original behavior)
                         { "match_bool_prefix" : { "name" : { "query": search_term, "boost": 1.2 }}},
+                        # Fuzzy match on category
+                        { 
+                            "match" : { 
+                                "category" : { 
+                                    "query": search_term, 
+                                    "fuzziness": "AUTO",
+                                    "prefix_length": 1,
+                                    "max_expansions": 50
+                                }
+                            }
+                        },
+                        # Prefix match on category (original behavior)
                         { "match_bool_prefix" : { "category" : search_term }},
+                        # Fuzzy match on style
+                        { 
+                            "match" : { 
+                                "style" : { 
+                                    "query": search_term, 
+                                    "fuzziness": "AUTO",
+                                    "prefix_length": 1,
+                                    "max_expansions": 50
+                                }
+                            }
+                        },
+                        # Prefix match on style (original behavior)
                         { "match_bool_prefix" : { "style" : search_term }},
+                        # Fuzzy match on description with lower boost
+                        { 
+                            "match" : { 
+                                "description" : { 
+                                    "query": search_term, 
+                                    "fuzziness": "AUTO",
+                                    "prefix_length": 1,
+                                    "max_expansions": 50,
+                                    "boost": 0.8
+                                }
+                            }
+                        },
+                        # Prefix match on description (original behavior)
                         { "match_bool_prefix" : { "description" : { "query": search_term, "boost": 0.6 }}}
                     ],
                     "tie_breaker" : 0.7
+                }
+            },
+            "suggest": {
+                "name_suggestion": {
+                    "text": search_term,
+                    "term": {
+                        "field": "name",
+                        "suggest_mode": "popular",
+                        "min_word_length": 3,
+                        "max_edits": 2,
+                        "prefix_length": 1,
+                        "min_doc_freq": 1
+                    }
+                },
+                "category_suggestion": {
+                    "text": search_term,
+                    "term": {
+                        "field": "category",
+                        "suggest_mode": "popular",
+                        "min_word_length": 3,
+                        "max_edits": 2,
+                        "prefix_length": 1,
+                        "min_doc_freq": 1
+                    }
+                },
+                "style_suggestion": {
+                    "text": search_term,
+                    "term": {
+                        "field": "style",
+                        "suggest_mode": "popular",
+                        "min_word_length": 3,
+                        "max_edits": 2,
+                        "prefix_length": 1,
+                        "min_doc_freq": 1
+                    }
                 }
             },
             "fields":[
@@ -159,6 +242,24 @@ def search_products():
         })
 
         app.logger.debug(json.dumps(results))
+
+        # Process spell correction suggestions
+        suggestion_text = None
+        if 'suggest' in results:
+            suggestions = []
+            # Check suggestions from different fields
+            for suggest_key in ['name_suggestion', 'category_suggestion', 'style_suggestion']:
+                if suggest_key in results['suggest']:
+                    for suggestion_group in results['suggest'][suggest_key]:
+                        if 'options' in suggestion_group and len(suggestion_group['options']) > 0:
+                            # Get the top suggestion for each word
+                            top_option = suggestion_group['options'][0]
+                            suggestions.append(top_option['text'])
+            
+            # Build suggestion text if we have corrections
+            if suggestions:
+                suggestion_text = ' '.join(suggestions)
+                app.logger.info('Spell correction suggestion: "%s" -> "%s"', search_term, suggestion_text)
 
         # Because we're collapsing results across categories, the total hits will likely be > size.
         total_hits = results["hits"]["total"]["value"]
@@ -208,7 +309,20 @@ def search_products():
                 if added == hits_for_cats[idx][1]:
                     break
 
-        return json.dumps(found_items)
+        # Build response with fuzzy search results and suggestions
+        response = {
+            'found_items': found_items,
+            'total_hits': total_hits
+        }
+        
+        # Add suggestion if we have one and few/no results
+        if suggestion_text and suggestion_text != search_term:
+            response['suggestion'] = {
+                'text': suggestion_text,
+                'original': search_term
+            }
+        
+        return json.dumps(response)
 
     except NotFoundError as e:
         if e.error == INDEX_DOES_NOT_EXIST:
