@@ -1,7 +1,7 @@
 <template>
   <div class="terms-and-conditions">
     <p class="mb-1">
-      The Retail Demo Store is a demo application. All content displayed in the Retail Demo Store is fictitious and for
+      Bharath.com is a demo application. All content displayed on Bharath.com is fictitious and for
       demonstration purposes only.
     </p>
 

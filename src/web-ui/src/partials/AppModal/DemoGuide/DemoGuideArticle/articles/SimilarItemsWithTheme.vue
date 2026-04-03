@@ -30,7 +30,7 @@
         and thematic similarity (what is similar about the items in your catalog) when making recommendations to better quantify similarity for less popular or new items in
         your catalog. For this product detail page, the <a href="https://docs.aws.amazon.com/personalize/latest/dg/personalize-with-gen-ai.html#gen-ai-themed-rec">Personalize Content Generator</a> was
         used to create a descriptive theme for the set of similar items. This descriptive theme is being used as the title/label over the related items on this page. Explore the product detail
-        page for other featured products in the Retail Demo Store catalog to see additional generated themes.
+        page for other featured products in the Bharath.com catalog to see additional generated themes.
       </p>
 
       <p>

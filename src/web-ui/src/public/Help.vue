@@ -74,7 +74,7 @@ export default {
       this.checkingBackend = true
 
       try {
-        await InteractionsLexV1.send({ botName: this.chatbotConfig.bot, message: 'Hey Retail Demo Store' });
+        await InteractionsLexV1.send({ botName: this.chatbotConfig.bot, message: 'Hey Bharath.com' });
         this.backendConfigured = true
       }
       catch(err) {
@@ -102,7 +102,7 @@ export default {
       let config = {
         bot: import.meta.env.VITE_BOT_NAME,
         clearComplete: false,
-        botTitle: "Retail Demo Store Support",
+        botTitle: "Bharath.com Support",
         conversationModeOn: false,
         voiceEnabled: false,
         textEnabled: true
